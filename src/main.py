@@ -1,11 +1,16 @@
 from fastapi import FastAPI
+import datetime
 
 app = FastAPI()
 
 @app.get("/")
 def read_root():
-    return {"status": "ok", "message": "Hello this is Aravind"}
+    return {"status": "ok", "message": f"Hello this is Aravind edited today {datetime.datetime.now()}"}
 
 @app.get("/health")
 def health_check():
     return {"status": "healthy"}
+
+@app.get("/test")
+def test_function():
+    return {"status" : "test function called"}
