@@ -57,6 +57,9 @@ pipeline {
                         docker images | grep "$IMAGE_NAME"
                         echo "-------------------------------------------"
                         echo " user_name : $AWS_USERNAME  |  user_pass : $AWS_PASSWORD"
+
+                        aws sts get-caller-identity
+                    
                     '''
                 }
             }
