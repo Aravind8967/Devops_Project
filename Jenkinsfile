@@ -1,8 +1,13 @@
 pipeline {
     agent any
 
+    environment {
+        AWS_REGION = 'ap-south-1'
+    }
+
     stages {
-        stage('Git Checkout Test') {
+
+        stage('Git Checkout') {
             steps {
                 checkout scm
 
@@ -11,6 +16,23 @@ pipeline {
                     ls -la
                     ls -la src/
                 '''
+            }
+        }
+
+        stage('AWS Connection Test') {
+            steps {
+                withCredentials([
+                    usernamePassword(
+                        credentialsId: 'aws-credentials',
+                        usernameVariable: 'AWS_ACCESS_KEY_ID',
+                        passwordVariable: 'AWS_SECRET_ACCESS_KEY'
+                    )
+                ]) {
+                    sh '''
+                        echo "Checking AWS connection"
+                        aws sts get-caller-identity --region "$AWS_REGION"
+                    '''
+                }
             }
         }
     }
