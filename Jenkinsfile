@@ -43,30 +43,54 @@ pipeline {
             }
         }
 
-        // pushing docker image to AWS ECR
-        stage('PUSH image to ECR') {
+        stage('Login to ECR') {
             steps {
                 withCredentials([
                     usernamePassword(
                         credentialsId: 'aws-credentials',
-                        usernameVariable: 'AWS_USERNAME',
-                        passwordVariable: 'AWS_PASSWORD'
+                        usernameVariable: 'AWS_ACCESS_KEY_ID',
+                        passwordVariable: 'AWS_SECRET_ACCESS_KEY'
                     )
                 ]) {
                     sh '''
-                        echo " user_name : $AWS_USERNAME  |  user_pass : $AWS_PASSWORD"
-                        
-                        aws sts get-caller-identity --region "$AWS_REGION"
-                        
-                        aws ecr get-login-password --region "$AWS_REGION"
+                        set +x
+                        set -e
 
-                        docker login --username AWS --password-stdin "$ECR_REGISTRY"
-
-                        docker push "$IMAGE_URI:latest"
+                        aws ecr get-login-password \
+                            --region "$AWS_REGION" \
+                            --no-cli-pager |
+                        docker login \
+                            --username AWS \
+                            --password-stdin "$ECR_REGISTRY"
                     '''
                 }
             }
         }
+
+        // pushing docker image to AWS ECR
+        // stage('PUSH image to ECR') {
+        //     steps {
+        //         withCredentials([
+        //             usernamePassword(
+        //                 credentialsId: 'aws-credentials',
+        //                 usernameVariable: 'AWS_USERNAME',
+        //                 passwordVariable: 'AWS_PASSWORD'
+        //             )
+        //         ]) {
+        //             sh '''
+        //                 echo " user_name : $AWS_USERNAME  |  user_pass : $AWS_PASSWORD"
+                        
+        //                 aws sts get-caller-identity --region "$AWS_REGION"
+                        
+        //                 aws ecr get-login-password --region "$AWS_REGION"
+
+        //                 docker login --username AWS --password-stdin "$ECR_REGISTRY"
+
+        //                 docker push "$IMAGE_URI:latest"
+        //             '''
+        //         }
+        //     }
+        // }
     }
 
     post {
