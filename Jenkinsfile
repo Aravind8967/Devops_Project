@@ -32,16 +32,16 @@ pipeline {
             }
         }
 
-        // stage('Build Docker image') {
-        //     steps {
-        //         dir('src') {
-        //             sh '''
-        //                 docker build -t "$IMAGE_NAME:latest" .
-        //                 docker tag "$IMAGE_NAME:latest" "$IMAGE_URI:latest"
-        //             '''
-        //         }
-        //     }
-        // }
+        stage('Build Docker image') {
+            steps {
+                dir('src') {
+                    sh '''
+                        docker build -t "$IMAGE_NAME:latest" .
+                        docker tag "$IMAGE_NAME:latest" "$IMAGE_URI:latest"
+                    '''
+                }
+            }
+        }
 
         // pushing docker image to AWS ECR
         stage('PUSH image to ECR') {
@@ -54,15 +54,28 @@ pipeline {
                     )
                 ]) {
                     sh '''
-                        docker images | grep "$IMAGE_NAME"
-                        echo "-------------------------------------------"
                         echo " user_name : $AWS_USERNAME  |  user_pass : $AWS_PASSWORD"
+                        
+                        aws sts get-caller-identity --region "$AWS_REGION"
+                        
+                        aws ecr get-login-password --region "$AWS_REGION"
 
-                        aws sts get-caller-identity
+                        docker login --uername AWS --pasword-stdin "$ECR_REGISTRY"
+
+                        docker push "$IMAGE_URI:latest"
                     '''
                 }
             }
         }
+    }
+    
+    post {
+        success {
+            echo 'Docker image pushed successfully!'
+        }
 
+        failure {
+            echo 'Pipeline failed. Check Console Output.'
+        }
     }
 }
