@@ -43,6 +43,9 @@ pipeline {
                     id
                     ls -l /var/run/docker.sock
                     docker --version
+                    docker info
+                    docker ps
+                    docker images
                 '''
             }
         }
