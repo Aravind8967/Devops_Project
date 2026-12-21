@@ -32,16 +32,16 @@ pipeline {
             }
         }
 
-        stage('Build Docker image') {
-            steps {
-                dir('src') {
-                    sh '''
-                        docker build -t "$IMAGE_NAME:latest" .
-                        docker tag "$IMAGE_NAME:latest" "$IMAGE_URI:latest"
-                    '''
-                }
-            }
-        }
+        // stage('Build Docker image') {
+        //     steps {
+        //         dir('src') {
+        //             sh '''
+        //                 docker build -t "$IMAGE_NAME:latest" .
+        //                 docker tag "$IMAGE_NAME:latest" "$IMAGE_URI:latest"
+        //             '''
+        //         }
+        //     }
+        // }
 
         // pushing docker image to AWS ECR
         stage('PUSH image to ECR') {
@@ -50,7 +50,7 @@ pipeline {
                     usernamePassword(
                         credentialsId: 'aws-credentials',
                         usernameVariable: 'AWS_USERNAME',
-                        usernamePassword: 'AWS_PASSWORD'
+                        passwordVariable: 'AWS_PASSWORD'
                     )
                 ]) {
                     sh '''
