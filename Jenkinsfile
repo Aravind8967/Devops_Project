@@ -66,31 +66,13 @@ pipeline {
                 }
             }
         }
-
-        // pushing docker image to AWS ECR
-        // stage('PUSH image to ECR') {
-        //     steps {
-        //         withCredentials([
-        //             usernamePassword(
-        //                 credentialsId: 'aws-credentials',
-        //                 usernameVariable: 'AWS_USERNAME',
-        //                 passwordVariable: 'AWS_PASSWORD'
-        //             )
-        //         ]) {
-        //             sh '''
-        //                 echo " user_name : $AWS_USERNAME  |  user_pass : $AWS_PASSWORD"
-                        
-        //                 aws sts get-caller-identity --region "$AWS_REGION"
-                        
-        //                 aws ecr get-login-password --region "$AWS_REGION"
-
-        //                 docker login --username AWS --password-stdin "$ECR_REGISTRY"
-
-        //                 docker push "$IMAGE_URI:latest"
-        //             '''
-        //         }
-        //     }
-        // }
+        stage('Push to ECR') {
+            steps {
+                sh '''
+                    docker push "$IMAGE_URI:latest"
+                '''
+            }
+        }
     }
 
     post {
