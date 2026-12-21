@@ -249,4 +249,3 @@ resource "aws_vpc_security_group_ingress_rule" "from_rds_proxy_to_rds" {
     security_group_id = aws_security_group.rds_sg.id
     referenced_security_group_id = aws_security_group.rds_proxy_sg.id
 }
-

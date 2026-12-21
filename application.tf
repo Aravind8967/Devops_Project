@@ -54,6 +54,7 @@ resource "aws_lb_target_group" "app_lb_target_group" {
     target_type = "instance"
     protocol = "HTTP"
     port = 80
+    deregistration_delay = 30 # default is 300 seconds
     health_check {
         path = "/health"
         port = 80
@@ -155,7 +156,7 @@ resource "aws_ecs_task_definition" "app_service" {
     container_definitions = jsonencode([
         {
             name = "api-cluster"
-            image = "${aws_ecr_repository.app_repo.repository_url}:latest"
+            image = "${aws_ecr_repository.app_repo.repository_url}:bootstrap" # first deploy only; Jenkins sets later tags
             # image = "nginx:latest"
             cpu = 256
             memory = 512
@@ -193,7 +194,7 @@ resource "aws_ecs_service" "app_service" {
       ignore_changes = [ task_definition ]
     }
 
-    deployment_minimum_healthy_percent = 0
+    deployment_minimum_healthy_percent = 50 # keep 1 task running during a deploy
     deployment_maximum_percent         = 100
     availability_zone_rebalancing      = "DISABLED"
 
