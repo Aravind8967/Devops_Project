@@ -26,3 +26,7 @@ def aravind_function():
 @app.get("/test2")
 def test2():
     return {"status" : "this is second deployment"}
+
+@app.get("/test3")
+def test3():
+    return {"status" : "this is test3 api"}
