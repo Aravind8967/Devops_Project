@@ -18,3 +18,7 @@ def test_function():
 @app.get("/new")
 def new_function():
     return {"status" : "new force deployment by jenkins"}
+
+@app.get("/Aravind")
+def aravind_function():
+    return {"status" : "this is Aravind function be carefull..!"}
