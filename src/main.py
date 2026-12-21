@@ -22,3 +22,7 @@ def new_function():
 @app.get("/Aravind")
 def aravind_function():
     return {"status" : "this is Aravind function be carefull..!"}
+
+@app.get("/test2")
+def test2():
+    return {"status" : "this is second deployment"}
