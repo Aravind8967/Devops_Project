@@ -47,8 +47,8 @@ pipeline {
         stage('PUSH image to ECR') {
             steps {
                 withCredentials([
-                    credentialsId: 'aws-credentials'
-                    usernameVariable: 'AWS_ACCESS_KEY_ID'
+                    credentialsId: 'aws-credentials',
+                    usernameVariable: 'AWS_ACCESS_KEY_ID',
                     passwordVariable: 'AWS_SECRET_ACCESS_KEY'
                 ]) {
                     sh '''
