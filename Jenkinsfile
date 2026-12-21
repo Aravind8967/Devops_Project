@@ -95,20 +95,7 @@ pipeline {
                             --region "$AWS_REGION" \
                             > current-task-def.json
 
-                        python3 -c '
-                            import json, os
-                            with open("current-task-def.json") as f:
-                                td = json.load(f)["taskDefinition"]
-                            td["containerDefinitions"][0]["image"] = os.environ["IMAGE_URI"] + ":" + os.environ["IMAGE_TAG"]
-                            new_td = {
-                                "family": td["family"],
-                                "networkMode": td["networkMode"],
-                                "containerDefinitions": td["containerDefinitions"],
-                                "requiresCompatibilities": td["requiresCompatibilities"]
-                            }
-                            with open("new-task-def.json", "w") as f:
-                                json.dump(new_td, f)
-                        '
+                        python3 -c 'import json, os; td = json.load(open("current-task-def.json"))["taskDefinition"]; td["containerDefinitions"][0]["image"] = os.environ["IMAGE_URI"] + ":" + os.environ["IMAGE_TAG"]; json.dump({"family": td["family"], "networkMode": td["networkMode"], "containerDefinitions": td["containerDefinitions"], "requiresCompatibilities": td["requiresCompatibilities"]}, open("new-task-def.json", "w"))'
 
                         NEW_TASK_ARN=$(aws ecs register-task-definition \
                             --cli-input-json file://new-task-def.json \
