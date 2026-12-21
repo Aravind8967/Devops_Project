@@ -4,7 +4,7 @@ pipeline {
     environment {
         AWS_REGION = 'ap-south-1'
         AWS_ACCOUNT_ID = "${env.AWS_ACCOUNT_ID}"
-        ECR_REPO = 'app-service'  
+        ECR_REPO = 'app-repo'  
         IMAGE_NAME = 'backend_app' 
         ECR_REGISTRY = "${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com"    
         IMAGE_URI = "${ECR_REGISTRY}/${ECR_REPO}"
