@@ -39,8 +39,10 @@ pipeline {
         stage('Docker version') {
             steps {
                 sh '''
+                    whoami
+                    id
+                    ls -l /var/run/docker.sock
                     docker --version
-                    docker info
                 '''
             }
         }
