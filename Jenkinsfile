@@ -3,58 +3,60 @@ pipeline {
 
     environment {
         AWS_REGION = 'ap-south-1'
+        AWS_ACCOUNT_ID = "${env.AWS_ACCOUNT_ID}"
+        ECR_REPO = 'app-service'  
+        IMAGE_NAME = 'backend_app' 
+        ECR_REGISTRY = "${AWS_ACCOUNT_ID}.dkr.ecr.${$AWS_REGION}.amazonaws.com"    
+        IMAGE_URI = "${ECR_REGISTRY}/${ECR_REPO}"
     }
 
     stages {
-        
-        stage('read env') {
-
-            steps {
-                sh "echo aws_account_id = ${env.AWS_ACCOUNT_ID}"
-            }
-        }
-
+        // to check the available backend files
         stage('Git Checkout') {
             steps {
                 checkout scm
+                dir('src') {
+                    sh 'pwd'
+                    sh 'ls -lrt'
+                }
 
+            }
+        }
+
+        stage('Docker Check') {
+            steps {
                 sh '''
-                    echo "GitHub checkout successful"
-                    ls -la
-                    ls -la src/
+                    docker --version
+                    docker info
                 '''
             }
         }
 
-        stage('AWS Connection Test') {
+        stage('Build Docker image') {
             steps {
-                withCredentials([
-                    usernamePassword(
-                        credentialsId: 'aws-credentials',
-                        usernameVariable: 'AWS_ACCESS_KEY_ID',
-                        passwordVariable: 'AWS_SECRET_ACCESS_KEY'
-                    )
-                ]) {
+                dir('src') {
                     sh '''
-                        echo "Checking AWS connection"
-                        aws sts get-caller-identity --region "$AWS_REGION"
+                        docker build -t "$IMAGE_NAME:latest" .
+                        docker tag "$IMAGE_NAME:latest" "$IMAGE_URI:latest"
                     '''
                 }
             }
         }
 
-        stage('Docker version') {
+        // pushing docker image to AWS ECR
+        stage('PUSH image to ECR') {
             steps {
-                sh '''
-                    whoami
-                    id
-                    ls -l /var/run/docker.sock
-                    docker --version
-                    docker info
-                    docker ps
-                    docker images
-                '''
+                withCredentials([
+                    credentialsId: 'aws-credentials'
+                    usernameVariable: 'AWS_ACCESS_KEY_ID'
+                    passwordVariable: 'AWS_SECRET_ACCESS_KEY'
+                ]) {
+                    sh '''
+                        docker images | grep "$IMAGE_NAME"
+                    '''
+                }
             }
         }
+
     }
 }
