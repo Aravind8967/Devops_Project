@@ -55,9 +55,10 @@ resource "aws_lb_target_group" "app_lb_target_group" {
     protocol = "HTTP"
     port = 80
     health_check {
-        path = "/"
+        path = "/health"
         port = 80
         protocol = "HTTP"
+        matcher = "200"
     }
 }
 
@@ -103,7 +104,7 @@ resource "aws_iam_instance_profile" "ecs_instance_profile" {
 resource "aws_ecr_repository" "app_repo" {
     name = "app-repo"
     force_delete = true
-    image_tag_mutability = "MUTABLE"
+    image_tag_mutability = "IMMUTABLE"
 }
 
 resource "aws_iam_role_policy_attachment" "ecs_policy_attach" {
@@ -181,6 +182,15 @@ resource "aws_ecs_service" "app_service" {
         target_group_arn = aws_lb_target_group.app_lb_target_group.arn
         container_name   = "api-cluster"
         container_port   = 80
+    }
+
+    deployment_circuit_breaker {
+      enable = true
+      rollback = true
+    }
+
+    lifecycle {
+      ignore_changes = [ task_definition ]
     }
 
     deployment_minimum_healthy_percent = 0
