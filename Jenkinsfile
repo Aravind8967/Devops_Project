@@ -73,6 +73,18 @@ pipeline {
                 '''
             }
         }
+
+        stage('force deploy to ECS') {
+            steps {
+                sh '''
+                    aws ecs update-service --cluster app-ecs-cluster \
+                        --service app-service \
+                        --force-new-deployment \
+                        --refion "$AWS_REGION"
+                
+                '''
+            }
+        }
     }
 
     post {
