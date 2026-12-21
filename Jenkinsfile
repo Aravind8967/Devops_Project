@@ -47,12 +47,16 @@ pipeline {
         stage('PUSH image to ECR') {
             steps {
                 withCredentials([
-                    credentialsId: 'aws-credentials',
-                    usernameVariable: 'AWS_ACCESS_KEY_ID',
-                    passwordVariable: 'AWS_SECRET_ACCESS_KEY'
+                    usernamePassword(
+                        credentialsId: 'aws-credentials',
+                        usernameVariable: 'AWS_USERNAME',
+                        usernamePassword: 'AWS_PASSWORD'
+                    )
                 ]) {
                     sh '''
                         docker images | grep "$IMAGE_NAME"
+                        echo "-------------------------------------------"
+                        echo " user_name : $AWS_USERNAME  |  user_pass : $AWS_PASSWORD"
                     '''
                 }
             }
