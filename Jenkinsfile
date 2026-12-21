@@ -60,7 +60,7 @@ pipeline {
                         
                         aws ecr get-login-password --region "$AWS_REGION"
 
-                        docker login --uername AWS --pasword-stdin "$ECR_REGISTRY"
+                        docker login --username AWS --pasword-stdin "$ECR_REGISTRY"
 
                         docker push "$IMAGE_URI:latest"
                     '''
@@ -68,7 +68,7 @@ pipeline {
             }
         }
     }
-    
+
     post {
         success {
             echo 'Docker image pushed successfully!'
