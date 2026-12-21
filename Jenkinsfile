@@ -6,11 +6,14 @@ pipeline {
     }
 
     stages {
-        stage('read env')
+        
+        stage('read env') {
+
             steps {
                 sh "echo aws_account_id = ${env.AWS_ACCOUNT_ID}"
             }
-            
+        }
+
         stage('Git Checkout') {
             steps {
                 checkout scm
