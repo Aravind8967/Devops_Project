@@ -3,7 +3,7 @@ pipeline {
 
     environment {
         AWS_REGION     = 'ap-south-1'
-        AWS_ACCOUNT_ID = "${env.AWS_ACCOUNT_ID}"
+        AWS_ACCOUNT_ID = '<YOUR_ACCOUNT_ID>'
         ECR_REPO       = 'app-repo'
         IMAGE_NAME     = 'backend_app'
         ECR_REGISTRY   = "${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com"
@@ -90,25 +90,32 @@ pipeline {
                         set +x
                         set -e
 
-                        # 1. Fetch current task definition & swap image tag
                         aws ecs describe-task-definition \
                             --task-definition "$TASK_FAMILY" \
                             --region "$AWS_REGION" \
-                        | jq --arg IMAGE "$IMAGE_URI:$IMAGE_TAG" '.taskDefinition | {
-                            family: .family,
-                            networkMode: .networkMode,
-                            containerDefinitions: (.containerDefinitions | .[0].image = $IMAGE),
-                            requiresCompatibilities: .requiresCompatibilities
-                        }' > new-task-def.json
+                            > current-task-def.json
 
-                        # 2. Register new task definition revision
+                        python3 -c '
+                            import json, os
+                            with open("current-task-def.json") as f:
+                                td = json.load(f)["taskDefinition"]
+                            td["containerDefinitions"][0]["image"] = os.environ["IMAGE_URI"] + ":" + os.environ["IMAGE_TAG"]
+                            new_td = {
+                                "family": td["family"],
+                                "networkMode": td["networkMode"],
+                                "containerDefinitions": td["containerDefinitions"],
+                                "requiresCompatibilities": td["requiresCompatibilities"]
+                            }
+                            with open("new-task-def.json", "w") as f:
+                                json.dump(new_td, f)
+                        '
+
                         NEW_TASK_ARN=$(aws ecs register-task-definition \
                             --cli-input-json file://new-task-def.json \
                             --region "$AWS_REGION" \
                             --query 'taskDefinition.taskDefinitionArn' \
                             --output text)
 
-                        # 3. Update ECS service to deploy the new revision
                         aws ecs update-service \
                             --cluster "$ECS_CLUSTER" \
                             --service "$ECS_SERVICE" \
