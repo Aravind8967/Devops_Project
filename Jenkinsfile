@@ -80,7 +80,7 @@ pipeline {
                     aws ecs update-service --cluster app-ecs-cluster \
                         --service app-service \
                         --force-new-deployment \
-                        --refion "$AWS_REGION"
+                        --region "$AWS_REGION"
                 
                 '''
             }

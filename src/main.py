@@ -14,3 +14,7 @@ def health_check():
 @app.get("/test")
 def test_function():
     return {"status" : "test function called"}
+
+@app.get("/new")
+def new_function():
+    return {"status" : "new force deployment by jenkins"}
