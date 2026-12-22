@@ -1,5 +1,6 @@
 from fastapi import FastAPI
 import datetime
+from database import getSSMParameters
 
 app = FastAPI()
 
@@ -30,3 +31,7 @@ def test2():
 @app.get("/test3")
 def test3():
     return {"status" : "this is test3 api"}
+
+@app.get("/getParameters")
+def getParameters():
+    return {"status" : getSSMParameters()}

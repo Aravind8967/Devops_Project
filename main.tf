@@ -17,6 +17,8 @@ provider "aws" {
 
 resource "aws_vpc" "main_vpc" {
     cidr_block = "10.0.0.0/16"
+    enable_dns_hostnames = true
+    enable_dns_support = true
     tags = {
         Name = "main_vpc"
     }
@@ -124,11 +126,6 @@ resource "aws_security_group" "rds_sg" {
     name = "rds_sg"
 }
 
-resource "aws_security_group" "rds_proxy_sg" {
-    vpc_id = aws_vpc.main_vpc.id
-    name = "rds_proxy_sg"
-}
-
 resource "aws_security_group" "ssm_sg" {
     vpc_id = aws_vpc.main_vpc.id
     name = "ssm_sg"
@@ -182,13 +179,13 @@ resource "aws_vpc_security_group_ingress_rule" "from_alb_to_ecs" {
 
 
 
-# ecs --> outbond --> rds_proxy
-resource "aws_vpc_security_group_egress_rule" "ecs_to_rds_proxy" {
+# ecs --> outbond --> rds
+resource "aws_vpc_security_group_egress_rule" "ecs_to_rds" {
     from_port = 3306
     to_port = 3306
     ip_protocol = "tcp"
     security_group_id = aws_security_group.ecs_sg.id
-    referenced_security_group_id = aws_security_group.rds_proxy_sg.id
+    referenced_security_group_id = aws_security_group.rds_sg.id
 }
 
 resource "aws_vpc_security_group_egress_rule" "ecs_to_internet_https" {
@@ -222,24 +219,6 @@ resource "aws_vpc_security_group_ingress_rule" "from_ecs_to_ssm" {
 
 # ------------------ database security group ---------------------------------
 
-# rds_proxy <-- inbond <-- ecs
-resource "aws_vpc_security_group_ingress_rule" "from_ecs_to_rds_proxy" {
-    from_port = 3306
-    to_port = 3306
-    ip_protocol = "tcp"
-    security_group_id = aws_security_group.rds_proxy_sg.id
-    referenced_security_group_id = aws_security_group.ecs_sg.id
-}
-
-# rds_proxy --> outbond --> rds
-resource "aws_vpc_security_group_egress_rule" "rds_proxy_to_rds" {
-    from_port = 3306
-    to_port = 3306
-    ip_protocol = "tcp"
-    security_group_id = aws_security_group.rds_proxy_sg.id
-    referenced_security_group_id = aws_security_group.rds_sg.id
-}
-
 
 # rds <-- inbond <-- rds_proxy
 resource "aws_vpc_security_group_ingress_rule" "from_rds_proxy_to_rds" {
@@ -247,5 +226,5 @@ resource "aws_vpc_security_group_ingress_rule" "from_rds_proxy_to_rds" {
     to_port = 3306
     ip_protocol = "tcp"
     security_group_id = aws_security_group.rds_sg.id
-    referenced_security_group_id = aws_security_group.rds_proxy_sg.id
+    referenced_security_group_id = aws_security_group.ecs_sg.id
 }
