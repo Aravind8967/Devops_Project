@@ -1,10 +1,12 @@
-FROM python:3.14-slim
+FROM python:3.11-slim
 
 WORKDIR /code
 
 COPY requirements.txt .
 
-RUN pip install --no-cache-dir -r requirements.txt
+# Cache pip downloads across builds so large wheels like botocore aren't re-downloaded
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install --prefer-binary --default-timeout=120 --retries=10 -r requirements.txt
 
 COPY . .
 

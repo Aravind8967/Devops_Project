@@ -239,6 +239,6 @@ def debug_query(req: DebugQueryRequest):
 @app.get("/api/getConfig")
 def getConfig():
     data = db.get_config()
-
-    return {"status" : "ok", "data" : data}
+    safe_data = {k: ("***" if k == "password" else v) for k, v in data.items()}
+    return {"status": "ok", "data": safe_data}
 # --- END TEMP DEBUG QUERY ---
