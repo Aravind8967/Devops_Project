@@ -1,11 +1,11 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 import datetime
-import boto3
+from botocore.exceptions import BotoCoreError, ClientError
+import pymysql
 from database import Database
 
 app = FastAPI()
 db = Database()
-ssm = boto3.client("ssm", region_name="ap-south-1")
 
 
 @app.get("/")
@@ -39,10 +39,25 @@ def test3():
 
 @app.get("/getParameters")
 def get_parameters():
+    try:
+        params = db.getParameters()
+    except (ValueError, ClientError, BotoCoreError) as e:
+        raise HTTPException(status_code=500, detail=f"Failed to load SSM parameters: {e}")
 
-    return {"status" : db.getParameters()}
+    safe_params = {k: ("***" if k == "password" else v) for k, v in params.items()}
+    return {"status": safe_params}
 
 @app.get("/getConnection")
 def get_connection():
-    
-    return {"status" : db.getDBConnection()}
+    conn = None
+    try:
+        conn = db.getDBConnection()
+        with conn.cursor() as cursor:
+            cursor.execute("SELECT 1 AS ok")
+            result = cursor.fetchone()
+        return {"status": "connected", "result": result}
+    except (ValueError, ClientError, BotoCoreError, pymysql.MySQLError) as e:
+        raise HTTPException(status_code=500, detail=f"Database connection failed: {e}")
+    finally:
+        if conn is not None:
+            conn.close()

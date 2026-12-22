@@ -4,34 +4,48 @@ import pymysql
 ssm = boto3.client("ssm", region_name="ap-south-1")
 
 class Database:
-    def __init___(self):
-        self.db_config = self.getParameters()
+    PARAM_NAMES = [
+        "/app/db/host",
+        "/app/db/name",
+        "/app/db/username",
+        "/app/db/password",
+    ]
 
-    def getDBConnection(self):
-        return pymysql.connect(
-            host = self.db_config["host"],
-            port = self.db_config["port"],
-            user = self.db_config["username"],
-            password = self.db_config["password"],
-            database = self.db_config["database"],
-            cursorclass = pymysql.cursors.DictCursor,
-            connect_timeout = 5
-        )
+    def __init__(self):
+        self.db_config = None
 
     def getParameters(self):
-        if not self.db_config:
-            names = ["/app/db/host", "/app/db/name", "/app/db/username", "/app/db/password", "/app/db/name"]
-            response = ssm.get_parameters(Names=names, WithDecryption=True)
-            config = {p["Name"]: p["Value"] for p in response["Parameters"]}
+        if self.db_config is None:
+            response = ssm.get_parameters(Names=self.PARAM_NAMES, WithDecryption=True)
 
-            data = {
-                "host" : config.get("/app/db/host", ""),
-                "port" : 3306,
-                "username" : config.get("/app/db/username", ""),
-                "password" : config.get("/app/db/password", ""),
-                "database" : config.get("/app/db/name", "")
-            } 
+            invalid = response.get("InvalidParameters", [])
+            if invalid:
+                raise ValueError(f"Invalid or missing SSM parameters: {invalid}")
 
-            return data
-        else:
-            return self.db_config
+            config = {p["Name"]: p["Value"] for p in response.get("Parameters", [])}
+
+            missing = [name for name in self.PARAM_NAMES if not config.get(name)]
+            if missing:
+                raise ValueError(f"Empty or missing SSM parameter values: {missing}")
+
+            self.db_config = {
+                "host": config["/app/db/host"],
+                "port": 3306,
+                "username": config["/app/db/username"],
+                "password": config["/app/db/password"],
+                "database": config["/app/db/name"],
+            }
+
+        return self.db_config
+
+    def getDBConnection(self):
+        config = self.getParameters()
+        return pymysql.connect(
+            host=config["host"],
+            port=config["port"],
+            user=config["username"],
+            password=config["password"],
+            database=config["database"],
+            cursorclass=pymysql.cursors.DictCursor,
+            connect_timeout=5,
+        )
