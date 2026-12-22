@@ -12,7 +12,7 @@ This is a simple full-stack document vault built to showcase my AWS and DevOps s
 - **Database & Secrets (`database.tf`):** RDS MySQL 8.0 (`db.t3.micro`, private, TLS enabled), SSM Parameter Store (`/app/db/host`, `/app/db/port`, `/app/db/name`, `/app/db/secret_arn`), and AWS Secrets Manager (`app/db/credentials`).
 - **File Storage:** Private S3 bucket (`app-upload-aravind9867-ap-south-1`) with CORS for browser presigned `PUT` and `GET` requests.
 - **CI/CD:** Git + Jenkins (`Jenkinsfile`) building the Docker image from `src/backend/Dockerfile`, pushing to Amazon ECR (`app-repo`), updating the ECS task definition, and deploying to `app-service`.
-- **Monitoring:** Amazon CloudWatch provides built-in metrics for ECS, EC2, ALB, API Gateway, and RDS (recommended alarms: unhealthy ALB hosts, API 5xx errors, RDS CPU/storage). *(Note: ECS container `awslogs` logging isn't wired in `application.tf` yet — add an `aws_cloudwatch_log_group` and `logConfiguration` block when you want centralized container logs.)*
+- **Monitoring:** Amazon CloudWatch provides built-in metrics for ECS, EC2, ALB, API Gateway, and RDS (recommended alarms: unhealthy ALB hosts, API 5xx errors, RDS CPU/storage)
 
 ## How the Application Works
 
@@ -52,13 +52,5 @@ $apiUrl = terraform output -raw gateway_endpoint
 Set-Location src/frontend
 npm.cmd install
 npm.cmd run build
-aws s3 sync dist/ s3://app-frontend-aravind9867-ap-south-1 --delete --region ap-south-1
+aws s3 sync dist/ s3://<s3-bucket-name> --delete --region ap-south-1
 ```
-
-Get the live frontend URL:
-```powershell
-Set-Location D:\Projects\Terraform\Projects\devops_project
-terraform output -raw frontend_website_url
-```
-
-*(Note: S3 static website hosting only supports `http://`, not `https://`. Before final showcase, remove/comment out the blocks marked `TEMP DEBUG QUERY` in `src/backend/` and `src/frontend/`.)*
