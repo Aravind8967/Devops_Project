@@ -67,6 +67,28 @@ def get_connection():
         if conn is not None:
             conn.close()
 
+@app.get("/getUser/{user_id}")
+def getUser(user_id):
+    try:
+        data = db.getUser(user_id)
+        return {"status": "ok", "data": data}
+    
+    except (ValueError, ClientError, BotoCoreError, pymysql.MySQLError) as e:
+        raise HTTPException(status_code=500, detail=f"Query execution failed: {e}")
+
+
+@app.get("/newUser")
+def newUser(request: QueryRequest):
+    user_name = request.user_name.strip()
+    user_age = request.user_age.strip()
+
+    if not user_name or not user_age:
+        raise HTTPException(status_code=400, detail="user_name and user_age both are needed")
+    try:
+        data = db.insertUser(user_name, user_age)
+        return {"status" : "ok", "data" : data}
+    except (ValueError, ClientError, BotoCoreError, pymysql.MySQLError) as e:
+        raise HTTPException(status_code=500, detail=f"Query execution failed: {e}")
 
 @app.post("/executeQuery")
 def execute_query(request: QueryRequest):

@@ -50,6 +50,42 @@ class Database:
             connect_timeout=5,
         )
 
+    def getUser(self, user_id):
+        conn = None
+        try:
+            conn = self.getDBConnection()
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    "select * from users where u_id = %s",
+                    (user_id,)
+                )
+                if cursor.description is not None:
+                    return cursor.fetchall()
+                conn.commit()
+                return {"rows_affected" : cursor.rowcount}
+        finally:
+            if conn is not None:
+                conn.close()
+
+    def insertUser(self, user_name, user_age):
+        conn = None
+        try:
+            conn = self.getDBConnection()
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    "insert into users (u_name, u_age) VALUES (%s, %s)",
+                    (user_name, user_age)
+                )
+                if cursor.description is not None:
+                    return cursor.fetchall()
+
+                conn.commit()
+                return {"row_affected" : cursor.rowcount}
+        finally:
+            if conn is not None:
+                conn.close()
+
+
     def executeQuery(self, query):
         conn = None
         try:
