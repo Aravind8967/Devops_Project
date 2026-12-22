@@ -49,3 +49,17 @@ class Database:
             cursorclass=pymysql.cursors.DictCursor,
             connect_timeout=5,
         )
+
+    def executeQuery(self, query):
+        conn = None
+        try:
+            conn = self.getDBConnection()
+            with conn.cursor() as cursor:
+                cursor.execute(query)
+                if cursor.description is not None:
+                    return cursor.fetchall()
+                conn.commit()
+                return {"rows_affected": cursor.rowcount}
+        finally:
+            if conn is not None:
+                conn.close()

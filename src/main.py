@@ -1,4 +1,5 @@
 from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel
 import datetime
 from botocore.exceptions import BotoCoreError, ClientError
 import pymysql
@@ -6,6 +7,10 @@ from database import Database
 
 app = FastAPI()
 db = Database()
+
+
+class QueryRequest(BaseModel):
+    query: str
 
 
 @app.get("/")
@@ -61,3 +66,15 @@ def get_connection():
     finally:
         if conn is not None:
             conn.close()
+
+
+@app.post("/executeQuery")
+def execute_query(request: QueryRequest):
+    query = request.query.strip()
+    if not query:
+        raise HTTPException(status_code=400, detail="Query cannot be empty")
+    try:
+        result = db.executeQuery(query)
+        return {"status": "ok", "data": result}
+    except (ValueError, ClientError, BotoCoreError, pymysql.MySQLError) as e:
+        raise HTTPException(status_code=500, detail=f"Query execution failed: {e}")
