@@ -12,6 +12,9 @@ db = Database()
 class QueryRequest(BaseModel):
     query: str
 
+class NewUser(BaseModel):
+    user_name: str
+    user_age: int
 
 @app.get("/")
 def read_root():
@@ -68,7 +71,7 @@ def get_connection():
             conn.close()
 
 @app.get("/getUser/{user_id}")
-def getUser(user_id):
+def getUser(user_id: int):
     try:
         data = db.getUser(user_id)
         return {"status": "ok", "data": data}
@@ -77,13 +80,15 @@ def getUser(user_id):
         raise HTTPException(status_code=500, detail=f"Query execution failed: {e}")
 
 
-@app.get("/newUser")
-def newUser(request: QueryRequest):
+@app.post("/newUser")
+def newUser(request: NewUser):
     user_name = request.user_name.strip()
-    user_age = request.user_age.strip()
+    user_age = request.user_age
 
-    if not user_name or not user_age:
-        raise HTTPException(status_code=400, detail="user_name and user_age both are needed")
+    if not user_name:
+        raise HTTPException(status_code=400, detail="user_name is required")
+    if user_age < 0:
+        raise HTTPException(status_code=400, detail="user_age must be 0 or greater")
     try:
         data = db.insertUser(user_name, user_age)
         return {"status" : "ok", "data" : data}

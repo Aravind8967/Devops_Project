@@ -80,7 +80,7 @@ class Database:
                     return cursor.fetchall()
 
                 conn.commit()
-                return {"row_affected" : cursor.rowcount}
+                return {"rows_affected" : cursor.rowcount}
         finally:
             if conn is not None:
                 conn.close()
