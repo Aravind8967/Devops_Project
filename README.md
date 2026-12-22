@@ -1,108 +1,64 @@
-# Personal Document Vault / Receipt Tracker
+# Personal Document Vault (AWS DevOps Project)
 
-Full-stack document vault built to run on AWS (`ap-south-1`) behind Amazon CloudFront (`/*` -> S3 static frontend, `/api/*` -> Internal ALB -> FastAPI on ECS EC2) with RDS MySQL (via RDS Proxy + TLS), SSM Parameter Store, Secrets Manager, and private S3 presigned uploads/downloads.
+This is a simple full-stack document vault built to showcase my AWS and DevOps skills using Terraform, Docker, Jenkins, and AWS managed services. Users can register, log in, upload receipts/documents directly to a private S3 bucket using presigned URLs, and view or download only their own files. The frontend and backend are intentionally kept lightweight so the main focus stays on cloud networking, security, and automated deployments. Everything runs inside `ap-south-1` with private subnets for the app and database layers, avoiding CloudFront and RDS Proxy to stay practical and Free Tier friendly.
 
-## Project Structure
+![High-Level Design](./hld.png)
 
-```text
-.
-├── src/
-│   ├── backend/          # FastAPI app (Python 3.14, port 80)
-│   │   ├── database.py   # SSM + Secrets Manager config, PyMySQL TLS, CRUD queries
-│   │   ├── main.py       # FastAPI routes, JWT auth, S3 presigned URLs, lifespan DDL
-│   │   ├── requirements.txt
-│   │   └── Dockerfile
-│   └── frontend/         # Vite + React SPA (builds to src/frontend/dist)
-│       ├── index.html
-│       ├── package.json
-│       ├── vite.config.js
-│       └── src/
-│           ├── api.js
-│           ├── App.jsx
-│           ├── index.css
-│           └── main.jsx
-├── db.sql                # Reference SQL schema & future migration log
-├── test.txt              # Terraform infrastructure gap checklist for this app
-├── main.tf               # (Existing Terraform - untouched)
-├── application.tf        # (Existing Terraform - untouched)
-├── database.tf           # (Existing Terraform - untouched)
-└── Jenkinsfile           # (Existing CI/CD - untouched)
+## AWS & DevOps Resources Used
+
+- **Networking (`main.tf`):** VPC (`10.0.0.0/16`), 1 public subnet, 2 private subnets, Internet Gateway, NAT Gateway, route tables, and security groups (`vpc_link_sg`, `alb_sg`, `ecs_sg`, `rds_sg`).
+- **Frontend:** Amazon S3 static website hosting (`app-frontend-aravind9867-ap-south-1`) serving a simple dark-mode React (Vite) app.
+- **API & Compute (`application.tf`):** API Gateway (HTTP API with CORS) → VPC Link → Internal ALB → ECS on EC2 (`t3.micro`, ASG 2–4 instances) running FastAPI in Docker (`python:3.14-slim` + `uvicorn`).
+- **Database & Secrets (`database.tf`):** RDS MySQL 8.0 (`db.t3.micro`, private, TLS enabled), SSM Parameter Store (`/app/db/host`, `/app/db/port`, `/app/db/name`, `/app/db/secret_arn`), and AWS Secrets Manager (`app/db/credentials`).
+- **File Storage:** Private S3 bucket (`app-upload-aravind9867-ap-south-1`) with CORS for browser presigned `PUT` and `GET` requests.
+- **CI/CD:** Git + Jenkins (`Jenkinsfile`) building the Docker image from `src/backend/Dockerfile`, pushing to Amazon ECR (`app-repo`), updating the ECS task definition, and deploying to `app-service`.
+- **Monitoring:** Amazon CloudWatch provides built-in metrics for ECS, EC2, ALB, API Gateway, and RDS (recommended alarms: unhealthy ALB hosts, API 5xx errors, RDS CPU/storage). *(Note: ECS container `awslogs` logging isn't wired in `application.tf` yet — add an `aws_cloudwatch_log_group` and `logConfiguration` block when you want centralized container logs.)*
+
+## How the Application Works
+
+1. The browser loads the React frontend from the S3 static website URL (`http://...s3-website.ap-south-1.amazonaws.com`).
+2. Auth and API calls go to API Gateway (`/api/*`), through the VPC Link and Internal ALB, to the FastAPI containers on ECS.
+3. On startup, FastAPI reads DB settings from SSM + Secrets Manager, connects to RDS MySQL over TLS, and creates the `users` and `items` tables if they don't exist.
+4. When a user uploads a file, FastAPI saves metadata in MySQL and returns a 5-minute presigned S3 `PUT` URL; the browser uploads the file straight to the private S3 bucket.
+5. When a user clicks **View / Download**, FastAPI checks that the item belongs to them and returns a 5-minute presigned S3 `GET` URL.
+
+## How to Launch with Terraform
+
+### 1. Provision AWS Infrastructure
+In Windows PowerShell from the project root:
+
+```powershell
+terraform init
+$env:TF_VAR_db_pass    = "<your-rds-password>"
+$env:TF_VAR_jwt_secret = (node -e "console.log(require('crypto').randomBytes(32).toString('hex'))")
+terraform validate
+terraform plan
+terraform apply
 ```
 
-## Required Backend Configuration
+### 2. Deploy the Backend (Jenkins)
+Push your changes in `src/backend/` to Git and trigger the Jenkins job (`Jenkinsfile`). It builds and pushes the image to ECR, copies the latest `app-services` task definition (keeping the env vars set by Terraform), updates the image tag, and deploys to ECS.
 
-### AWS SSM Parameter Store (`ap-south-1`)
-- `/app/db/host` — RDS Proxy endpoint (or RDS endpoint)
-- `/app/db/port` — MySQL port (`3306`)
-- `/app/db/name` — Database name (e.g. `appdb`)
-- `/app/db/secret_arn` — ARN of the Secrets Manager secret containing `{"username": "...", "password": "..."}`
+Check health:
+```powershell
+curl.exe "$(terraform output -raw gateway_endpoint)/health"
+```
+Expected response: `{"status":"ok"}`.
 
-### Environment Variables
-| Variable | Required | Default | Description |
-|---|---|---|---|
-| `S3_UPLOADS_BUCKET` | Yes (for uploads/downloads) | `""` | Private S3 bucket for user documents |
-| `JWT_SECRET` | Yes (in prod) | dev fallback | Secret key used to sign HS256 JWTs |
-| `JWT_EXPIRE_HOURS` | No | `24` | Token lifetime in hours |
-| `CORS_ORIGINS` | No | `*` | Comma-separated allowed origins |
-| `AWS_REGION` | No | `ap-south-1` | AWS region for SSM, Secrets Manager, and S3 |
-| `DB_SSL_CA` | No | unset | Path to AWS RDS `global-bundle.pem` for strict TLS cert verification |
-
-## Local Run Commands
-
-### 1. Backend
-```bash
-cd src/backend
-python -m venv .venv
-# Windows PowerShell: .venv\Scripts\Activate.ps1
-# Linux/macOS:        source .venv/bin/activate
-pip install -r requirements.txt
-
-# Set environment variables (PowerShell example)
-$env:AWS_REGION="ap-south-1"
-$env:S3_UPLOADS_BUCKET="<your-uploads-bucket>"
-$env:JWT_SECRET="change-me-to-a-long-random-secret"
-$env:CORS_ORIGINS="http://localhost:5173"
-
-fastapi dev main.py --port 8000
+### 3. Build & Upload the Frontend to S3
+```powershell
+$apiUrl = terraform output -raw gateway_endpoint
+"VITE_API_BASE_URL=$apiUrl" | Set-Content src/frontend/.env
+Set-Location src/frontend
+npm.cmd install
+npm.cmd run build
+aws s3 sync dist/ s3://app-frontend-aravind9867-ap-south-1 --delete --region ap-south-1
 ```
 
-Docker build/run (matches `Jenkinsfile`):
-```bash
-cd src/backend
-docker build -t document-vault-backend .
-docker run -p 8000:80 \
-  -e AWS_REGION=ap-south-1 \
-  -e S3_UPLOADS_BUCKET=<your-uploads-bucket> \
-  -e JWT_SECRET=<secret> \
-  document-vault-backend
+Get the live frontend URL:
+```powershell
+Set-Location D:\Projects\Terraform\Projects\devops_project
+terraform output -raw frontend_website_url
 ```
 
-### 2. Frontend
-```bash
-cd src/frontend
-npm install
-npm run dev
-```
-The Vite dev server proxies `/api` and `/health` to `http://localhost:8000`.
-
-## Build & Sync Frontend to S3
-
-```bash
-cd src/frontend
-npm run build && aws s3 sync dist/ s3://<frontend-bucket> --delete
-```
-
-Optionally invalidate CloudFront after uploading:
-```bash
-aws cloudfront create-invalidation --distribution-id <distribution-id> --paths "/*"
-```
-
-## Database Schema
-
-The backend automatically executes `CREATE TABLE IF NOT EXISTS` for `users` and `items` on startup via its FastAPI `lifespan` handler. Full SQL definitions and future `ALTER TABLE` notes live in [db.sql](db.sql).
-
-## Temporary Debug DB Query Feature
-
-Before the final showcase, remove or comment out the blocks marked with:
-- Backend: `# --- START TEMP DEBUG QUERY ---` / `# --- END TEMP DEBUG QUERY ---` in `src/backend/database.py` and `src/backend/main.py`
-- Frontend: `// --- START TEMP DEBUG QUERY ---` / `// --- END TEMP DEBUG QUERY ---` in `src/frontend/src/api.js` and `src/frontend/src/App.jsx` (`{/* ... */}` in JSX)
+*(Note: S3 static website hosting only supports `http://`, not `https://`. Before final showcase, remove/comment out the blocks marked `TEMP DEBUG QUERY` in `src/backend/` and `src/frontend/`.)*

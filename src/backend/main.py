@@ -1,15 +1,13 @@
 from contextlib import asynccontextmanager
 import datetime
-import logging
 import os
-import re
 import uuid
 
 import bcrypt
 import boto3
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
-from fastapi import Depends, FastAPI, HTTPException, status
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 import jwt
@@ -18,36 +16,19 @@ import pymysql
 
 from database import AWS_REGION, Database
 
-logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger(__name__)
-
-# Environment configuration
 S3_UPLOADS_BUCKET = os.getenv("S3_UPLOADS_BUCKET", "")
-JWT_SECRET = os.getenv("JWT_SECRET", "")
-if not JWT_SECRET:
-    JWT_SECRET = "dev-only-insecure-secret-change-me"
-    logger.warning("JWT_SECRET is not set; using insecure local development fallback.")
-
-JWT_ALGORITHM = "HS256"
-JWT_EXPIRE_HOURS = int(os.getenv("JWT_EXPIRE_HOURS", "24"))
-PRESIGNED_URL_EXPIRY = 300
-
-raw_cors = os.getenv("CORS_ORIGINS", "*").strip()
-if raw_cors == "*":
-    CORS_ORIGINS = ["*"]
-    ALLOW_CREDENTIALS = False
-else:
-    CORS_ORIGINS = [origin.strip() for origin in raw_cors.split(",") if origin.strip()]
-    ALLOW_CREDENTIALS = True
+JWT_SECRET = os.getenv("JWT_SECRET", "dev-secret-change-me")
+CORS_ORIGINS = [o.strip() for o in os.getenv("CORS_ORIGINS", "*").split(",") if o.strip()]
 
 db = Database()
-s3_client = boto3.client(
+s3 = boto3.client(
     "s3",
     region_name=AWS_REGION,
     endpoint_url=f"https://s3.{AWS_REGION}.amazonaws.com",
     config=Config(signature_version="s3v4"),
 )
-bearer_scheme = HTTPBearer(auto_error=False)
+bearer = HTTPBearer(auto_error=False)
+DB_ERRORS = (ValueError, ClientError, BotoCoreError, pymysql.MySQLError)
 
 
 @asynccontextmanager
@@ -55,7 +36,7 @@ async def lifespan(app: FastAPI):
     try:
         db.init_db()
     except Exception as exc:
-        logger.warning("Startup DB initialization skipped/failed: %s", exc)
+        print(f"Startup DB init skipped/failed: {exc}")
     yield
 
 
@@ -64,13 +45,11 @@ app = FastAPI(title="Personal Document Vault API", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS,
-    allow_credentials=ALLOW_CREDENTIALS,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-
-# ----------------------- Pydantic Models -----------------------
 
 class RegisterRequest(BaseModel):
     username: str
@@ -96,253 +75,170 @@ class DebugQueryRequest(BaseModel):
 # --- END TEMP DEBUG QUERY ---
 
 
-# ----------------------- Helpers -----------------------
-
-def hash_password(password: str) -> str:
-    return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
-
-
-def verify_password(password: str, password_hash: str) -> bool:
-    return bcrypt.checkpw(password.encode("utf-8"), password_hash.encode("utf-8"))
-
-
-def create_access_token(user: dict) -> str:
-    now = datetime.datetime.now(datetime.timezone.utc)
-    payload = {
-        "sub": str(user["id"]),
-        "username": user["username"],
-        "email": user["email"],
-        "iat": now,
-        "exp": now + datetime.timedelta(hours=JWT_EXPIRE_HOURS),
-    }
-    return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
-
-
-def get_current_user(
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
-):
-    if credentials is None or credentials.scheme.lower() != "bearer":
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Missing or invalid Authorization header",
-        )
-
-    token = credentials.credentials
+def get_current_user(creds: HTTPAuthorizationCredentials = Depends(bearer)):
+    if not creds or creds.scheme.lower() != "bearer":
+        raise HTTPException(status_code=401, detail="Missing Bearer token")
     try:
-        payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+        payload = jwt.decode(creds.credentials, JWT_SECRET, algorithms=["HS256"])
         user_id = int(payload["sub"])
-    except (jwt.ExpiredSignatureError, jwt.InvalidTokenError, KeyError, ValueError):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired token",
-        )
+    except Exception:
+        raise HTTPException(status_code=401, detail="Invalid or expired token")
 
     try:
-        user = db.get_user_by_id(user_id)
-    except (ValueError, ClientError, BotoCoreError, pymysql.MySQLError) as exc:
-        raise HTTPException(status_code=500, detail=f"Database error: {exc}")
+        user = db.run_query(
+            "SELECT id, username, email FROM users WHERE id = %s",
+            (user_id,),
+            fetch="one",
+        )
+    except DB_ERRORS as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
 
     if not user:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="User not found",
-        )
+        raise HTTPException(status_code=401, detail="User not found")
     return user
 
 
-def sanitize_filename(filename: str) -> str:
-    base = os.path.basename(filename.replace("\\", "/")).strip()
-    cleaned = re.sub(r"[^A-Za-z0-9._-]", "_", base)
-    return cleaned or "document"
-
-
-def require_s3_bucket() -> str:
-    if not S3_UPLOADS_BUCKET:
-        raise HTTPException(
-            status_code=500,
-            detail="S3_UPLOADS_BUCKET environment variable is not configured",
-        )
-    return S3_UPLOADS_BUCKET
-
-
-# ----------------------- Endpoints -----------------------
-
 @app.get("/health")
-def health_check():
+def health():
     return {"status": "ok"}
 
 
-@app.post("/api/auth/register", status_code=status.HTTP_201_CREATED)
-def register_user(request: RegisterRequest):
-    username = request.username.strip()
-    email = request.email.strip().lower()
-    password = request.password
+@app.post("/api/auth/register", status_code=201)
+def register(req: RegisterRequest):
+    username = req.username.strip()
+    email = req.email.strip().lower()
+    if not username or not email or len(req.password) < 6:
+        raise HTTPException(status_code=400, detail="Username, email, and 6+ char password required")
 
-    if not username or not email or not password:
-        raise HTTPException(
-            status_code=400,
-            detail="username, email, and password are required",
-        )
-    if "@" not in email or "." not in email:
-        raise HTTPException(status_code=400, detail="Please enter a valid email address")
-    if len(password) < 6:
-        raise HTTPException(
-            status_code=400,
-            detail="Password must be at least 6 characters long",
-        )
-    if len(password.encode("utf-8")) > 72:
-        raise HTTPException(
-            status_code=400,
-            detail="Password must not exceed 72 bytes",
-        )
-
-    password_hash = hash_password(password)
+    pw_hash = bcrypt.hashpw(req.password.encode(), bcrypt.gensalt()).decode()
     try:
-        user = db.create_user(username, email, password_hash)
-        return {"status": "ok", "user": user}
-    except pymysql.IntegrityError:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Username or email already exists",
+        res = db.run_query(
+            "INSERT INTO users (username, email, password_hash) VALUES (%s, %s, %s)",
+            (username, email, pw_hash),
         )
-    except (ValueError, ClientError, BotoCoreError, pymysql.MySQLError) as exc:
-        raise HTTPException(status_code=500, detail=f"Registration failed: {exc}")
+        return {"user": {"id": res["id"], "username": username, "email": email}}
+    except pymysql.IntegrityError:
+        raise HTTPException(status_code=409, detail="Username or email already exists")
+    except DB_ERRORS as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
 
 
 @app.post("/api/auth/login")
-def login_user(request: LoginRequest):
-    email = request.email.strip().lower()
-    password = request.password
-
-    if not email or not password:
-        raise HTTPException(status_code=400, detail="email and password are required")
-
+def login(req: LoginRequest):
+    email = req.email.strip().lower()
     try:
-        user = db.get_user_by_email(email)
-    except (ValueError, ClientError, BotoCoreError, pymysql.MySQLError) as exc:
-        raise HTTPException(status_code=500, detail=f"Login failed: {exc}")
-
-    if not user or not verify_password(password, user["password_hash"]):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid email or password",
+        user = db.run_query(
+            "SELECT id, username, email, password_hash FROM users WHERE email = %s",
+            (email,),
+            fetch="one",
         )
+    except DB_ERRORS as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
 
-    token = create_access_token(user)
+    if not user or not bcrypt.checkpw(req.password.encode(), user["password_hash"].encode()):
+        raise HTTPException(status_code=401, detail="Invalid email or password")
+
+    now = datetime.datetime.now(datetime.timezone.utc)
+    token = jwt.encode(
+        {
+            "sub": str(user["id"]),
+            "username": user["username"],
+            "exp": now + datetime.timedelta(hours=24),
+        },
+        JWT_SECRET,
+        algorithm="HS256",
+    )
     return {
         "access_token": token,
         "token_type": "bearer",
-        "user": {
-            "id": user["id"],
-            "username": user["username"],
-            "email": user["email"],
-        },
+        "user": {"id": user["id"], "username": user["username"], "email": user["email"]},
     }
 
 
-@app.post("/api/items/upload-url", status_code=status.HTTP_201_CREATED)
-def create_upload_url(
-    request: UploadUrlRequest,
-    current_user: dict = Depends(get_current_user),
-):
-    bucket = require_s3_bucket()
-    title = request.title.strip()
-    category = request.category.strip()
-    safe_name = sanitize_filename(request.filename)
-    content_type = (request.content_type or "application/octet-stream").strip()
+@app.post("/api/items/upload-url", status_code=201)
+def create_upload_url(req: UploadUrlRequest, user: dict = Depends(get_current_user)):
+    if not S3_UPLOADS_BUCKET:
+        raise HTTPException(status_code=500, detail="S3_UPLOADS_BUCKET not set")
 
-    if not title or not category or not request.filename.strip():
-        raise HTTPException(
-            status_code=400,
-            detail="title, category, and filename are required",
-        )
-
-    s3_key = f"users/{current_user['id']}/{uuid.uuid4().hex}_{safe_name}"
+    filename = os.path.basename(req.filename.replace("\\", "/")).strip().replace(" ", "_") or "file"
+    content_type = req.content_type.strip() or "application/octet-stream"
+    s3_key = f"users/{user['id']}/{uuid.uuid4().hex}_{filename}"
 
     try:
-        upload_url = s3_client.generate_presigned_url(
-            ClientMethod="put_object",
-            Params={
-                "Bucket": bucket,
-                "Key": s3_key,
-                "ContentType": content_type,
-            },
-            ExpiresIn=PRESIGNED_URL_EXPIRY,
+        upload_url = s3.generate_presigned_url(
+            "put_object",
+            Params={"Bucket": S3_UPLOADS_BUCKET, "Key": s3_key, "ContentType": content_type},
+            ExpiresIn=300,
         )
-        item_id = db.create_item(
-            user_id=current_user["id"],
-            title=title,
-            category=category,
-            filename=safe_name,
-            s3_key=s3_key,
-            content_type=content_type,
+        res = db.run_query(
+            """
+            INSERT INTO items (user_id, title, category, filename, s3_key, content_type)
+            VALUES (%s, %s, %s, %s, %s, %s)
+            """,
+            (user["id"], req.title.strip(), req.category.strip(), filename, s3_key, content_type),
         )
-    except (ValueError, ClientError, BotoCoreError, pymysql.MySQLError) as exc:
-        raise HTTPException(status_code=500, detail=f"Failed to create upload URL: {exc}")
+    except DB_ERRORS as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
 
-    return {
-        "item_id": item_id,
-        "upload_url": upload_url,
-        "s3_key": s3_key,
-        "content_type": content_type,
-        "expires_in": PRESIGNED_URL_EXPIRY,
-    }
+    return {"item_id": res["id"], "upload_url": upload_url, "s3_key": s3_key, "content_type": content_type}
 
 
 @app.get("/api/items")
-def list_items(current_user: dict = Depends(get_current_user)):
+def list_items(user: dict = Depends(get_current_user)):
     try:
-        items = db.get_items_for_user(current_user["id"])
+        items = db.run_query(
+            """
+            SELECT id, title, category, filename, s3_key, content_type, created_at
+            FROM items WHERE user_id = %s ORDER BY created_at DESC, id DESC
+            """,
+            (user["id"],),
+            fetch="all",
+        )
         return {"items": items}
-    except (ValueError, ClientError, BotoCoreError, pymysql.MySQLError) as exc:
-        raise HTTPException(status_code=500, detail=f"Failed to load items: {exc}")
-
+    except DB_ERRORS as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
 
 @app.get("/api/items/{item_id}/download-url")
-def get_download_url(
-    item_id: int,
-    current_user: dict = Depends(get_current_user),
-):
-    bucket = require_s3_bucket()
+def get_download_url(item_id: int, user: dict = Depends(get_current_user)):
+    if not S3_UPLOADS_BUCKET:
+        raise HTTPException(status_code=500, detail="S3_UPLOADS_BUCKET not set")
 
     try:
-        item = db.get_item_for_user(item_id, current_user["id"])
-    except (ValueError, ClientError, BotoCoreError, pymysql.MySQLError) as exc:
-        raise HTTPException(status_code=500, detail=f"Failed to fetch item: {exc}")
-
-    if not item:
-        raise HTTPException(status_code=404, detail="Item not found")
-
-    try:
-        download_url = s3_client.generate_presigned_url(
-            ClientMethod="get_object",
-            Params={
-                "Bucket": bucket,
-                "Key": item["s3_key"],
-            },
-            ExpiresIn=PRESIGNED_URL_EXPIRY,
+        item = db.run_query(
+            "SELECT id, filename, s3_key, content_type FROM items WHERE id = %s AND user_id = %s",
+            (item_id, user["id"]),
+            fetch="one",
         )
-    except (ClientError, BotoCoreError) as exc:
-        raise HTTPException(status_code=500, detail=f"Failed to generate download URL: {exc}")
+        if not item:
+            raise HTTPException(status_code=404, detail="Item not found")
 
-    return {
-        "item_id": item["id"],
-        "filename": item["filename"],
-        "content_type": item["content_type"],
-        "download_url": download_url,
-        "expires_in": PRESIGNED_URL_EXPIRY,
-    }
+        download_url = s3.generate_presigned_url(
+            "get_object",
+            Params={"Bucket": S3_UPLOADS_BUCKET, "Key": item["s3_key"]},
+            ExpiresIn=300,
+        )
+    except HTTPException:
+        raise
+    except DB_ERRORS as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+    return {"item_id": item["id"], "filename": item["filename"], "download_url": download_url}
 
 
 # --- START TEMP DEBUG QUERY ---
 @app.post("/api/debug/query")
-def debug_query(request: DebugQueryRequest):
-    query = request.query.strip()
+def debug_query(req: DebugQueryRequest):
+    query = req.query.strip()
     if not query:
         raise HTTPException(status_code=400, detail="Query cannot be empty")
     try:
-        result = db.execute_query(query)
-        return {"status": "ok", "data": result}
-    except (ValueError, ClientError, BotoCoreError, pymysql.MySQLError) as exc:
-        raise HTTPException(status_code=500, detail=f"Query execution failed: {exc}")
+        return {"status": "ok", "data": db.run_query(query, fetch="auto")}
+    except DB_ERRORS as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+@app.get("/api/getConfig")
+def getConfig():
+    data = db.get_config()
+
+    return {"status" : "ok", "data" : data}
 # --- END TEMP DEBUG QUERY ---

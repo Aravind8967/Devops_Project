@@ -1,193 +1,149 @@
 import { useEffect, useState } from "react";
-import {
-  clearAuth,
-  fetchDownloadUrl,
-  fetchItems,
-  getStoredToken,
-  getStoredUser,
-  loginUser,
-  registerUser,
-  requestUploadUrl,
-  saveAuth,
-  uploadFileToS3,
-  // --- START TEMP DEBUG QUERY ---
-  runDebugQuery,
-  // --- END TEMP DEBUG QUERY ---
-} from "./api";
+import { api, uploadToS3 } from "./api";
 
 const CATEGORIES = ["Receipt", "Invoice", "ID Document", "Contract", "Tax", "Other"];
 
-function formatDate(value) {
-  if (!value) return "-";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString();
-}
-
 export default function App() {
-  const [token, setToken] = useState(getStoredToken);
-  const [user, setUser] = useState(getStoredUser);
+  const [token, setToken] = useState(() => localStorage.getItem("vault_token") || "");
+  const [user, setUser] = useState(() => JSON.parse(localStorage.getItem("vault_user") || "null"));
 
-  // Auth form state
-  const [authMode, setAuthMode] = useState("login");
-  const [username, setUsername] = useState("");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [authLoading, setAuthLoading] = useState(false);
-  const [authError, setAuthError] = useState("");
-  const [authMessage, setAuthMessage] = useState("");
+  const [mode, setMode] = useState("login");
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+  const [loading, setLoading] = useState(false);
 
-  // Dashboard state
   const [items, setItems] = useState([]);
-  const [itemsLoading, setItemsLoading] = useState(false);
-  const [dashboardError, setDashboardError] = useState("");
-  const [dashboardMessage, setDashboardMessage] = useState("");
-
-  // Upload form state
-  const [title, setTitle] = useState("");
-  const [category, setCategory] = useState(CATEGORIES[0]);
   const [file, setFile] = useState(null);
-  const [uploading, setUploading] = useState(false);
-  const [fileInputKey, setFileInputKey] = useState(0);
 
   // --- START TEMP DEBUG QUERY ---
   const [debugOpen, setDebugOpen] = useState(false);
   const [debugSql, setDebugSql] = useState("SHOW TABLES;");
-  const [debugLoading, setDebugLoading] = useState(false);
-  const [debugError, setDebugError] = useState("");
   const [debugResult, setDebugResult] = useState(null);
   // --- END TEMP DEBUG QUERY ---
 
+  function logout() {
+    localStorage.removeItem("vault_token");
+    localStorage.removeItem("vault_user");
+    setToken("");
+    setUser(null);
+    setItems([]);
+  }
+
   async function loadItems() {
-    setItemsLoading(true);
-    setDashboardError("");
     try {
-      const data = await fetchItems();
+      const data = await api("/api/items");
       setItems(data.items || []);
     } catch (err) {
       if (err.status === 401) {
-        handleLogout();
-        setAuthError("Session expired. Please sign in again.");
+        logout();
+        setError("Session expired. Please sign in again.");
       } else {
-        setDashboardError(err.message);
+        setError(err.message);
       }
-    } finally {
-      setItemsLoading(false);
     }
   }
 
   useEffect(() => {
-    if (token) {
-      loadItems();
-    }
+    if (token) loadItems();
   }, [token]);
 
-  function handleLogout() {
-    clearAuth();
-    setToken("");
-    setUser(null);
-    setItems([]);
-    setDashboardError("");
-    setDashboardMessage("");
-  }
-
-  async function handleAuthSubmit(e) {
+  async function handleAuth(e) {
     e.preventDefault();
-    setAuthError("");
-    setAuthMessage("");
-    setAuthLoading(true);
+    setError("");
+    setMessage("");
+    setLoading(true);
+    const form = new FormData(e.target);
 
     try {
-      if (authMode === "register") {
-        await registerUser({ username, email, password });
-        setAuthMessage("Account created! You can now sign in.");
-        setAuthMode("login");
-        setPassword("");
+      if (mode === "register") {
+        await api("/api/auth/register", {
+          method: "POST",
+          body: JSON.stringify({
+            username: form.get("username"),
+            email: form.get("email"),
+            password: form.get("password"),
+          }),
+        });
+        setMessage("Account created! Please sign in.");
+        setMode("login");
+        e.target.reset();
       } else {
-        const data = await loginUser({ email, password });
-        saveAuth(data.access_token, data.user);
+        const data = await api("/api/auth/login", {
+          method: "POST",
+          body: JSON.stringify({
+            email: form.get("email"),
+            password: form.get("password"),
+          }),
+        });
+        localStorage.setItem("vault_token", data.access_token);
+        localStorage.setItem("vault_user", JSON.stringify(data.user));
         setToken(data.access_token);
         setUser(data.user);
-        setUsername("");
-        setEmail("");
-        setPassword("");
       }
     } catch (err) {
-      setAuthError(err.message);
+      setError(err.message);
     } finally {
-      setAuthLoading(false);
+      setLoading(false);
     }
   }
 
   async function handleUpload(e) {
     e.preventDefault();
-    setDashboardError("");
-    setDashboardMessage("");
+    if (!file) return;
+    setError("");
+    setMessage("");
+    setLoading(true);
 
-    if (!file) {
-      setDashboardError("Please choose a file to upload.");
-      return;
-    }
-
+    const form = new FormData(e.target);
     const contentType = file.type || "application/octet-stream";
-    setUploading(true);
+
     try {
-      // Step 1: Request presigned PUT URL & create item metadata in MySQL
-      const presigned = await requestUploadUrl({
-        title: title.trim(),
-        category,
-        filename: file.name,
-        content_type: contentType,
+      const presigned = await api("/api/items/upload-url", {
+        method: "POST",
+        body: JSON.stringify({
+          title: form.get("title"),
+          category: form.get("category"),
+          filename: file.name,
+          content_type: contentType,
+        }),
       });
-
-      // Step 2: Upload binary directly to S3 with matching Content-Type
-      await uploadFileToS3(presigned.upload_url, file, presigned.content_type || contentType);
-
-      setTitle("");
-      setCategory(CATEGORIES[0]);
+      await uploadToS3(presigned.upload_url, file, presigned.content_type);
+      e.target.reset();
       setFile(null);
-      setFileInputKey((prev) => prev + 1);
-      setDashboardMessage("Document uploaded successfully.");
+      setMessage("Uploaded successfully.");
       await loadItems();
     } catch (err) {
-      if (err.status === 401) {
-        handleLogout();
-        setAuthError("Session expired. Please sign in again.");
-      } else {
-        setDashboardError(err.message);
-      }
+      if (err.status === 401) logout();
+      setError(err.message);
     } finally {
-      setUploading(false);
+      setLoading(false);
     }
   }
 
-  async function handleViewDownload(itemId) {
-    setDashboardError("");
+  async function handleDownload(itemId) {
+    setError("");
     try {
-      const data = await fetchDownloadUrl(itemId);
+      const data = await api(`/api/items/${itemId}/download-url`);
       window.open(data.download_url, "_blank", "noopener,noreferrer");
     } catch (err) {
-      if (err.status === 401) {
-        handleLogout();
-        setAuthError("Session expired. Please sign in again.");
-      } else {
-        setDashboardError(err.message);
-      }
+      if (err.status === 401) logout();
+      setError(err.message);
     }
   }
 
   // --- START TEMP DEBUG QUERY ---
   async function handleDebugQuery(e) {
     e.preventDefault();
-    setDebugError("");
+    setError("");
     setDebugResult(null);
-    setDebugLoading(true);
     try {
-      const data = await runDebugQuery(debugSql);
+      const data = await api("/api/debug/query", {
+        method: "POST",
+        body: JSON.stringify({ query: debugSql }),
+      });
       setDebugResult(data);
     } catch (err) {
-      setDebugError(err.message);
-    } finally {
-      setDebugLoading(false);
+      setError(err.message);
     }
   }
   // --- END TEMP DEBUG QUERY ---
@@ -196,86 +152,47 @@ export default function App() {
     return (
       <div className="auth-wrapper">
         <div className="auth-card">
-          <span className="brand-mark">Personal Document Vault</span>
-          <h1>{authMode === "login" ? "Sign in" : "Create account"}</h1>
-          <p className="subtitle">
-            Securely store and retrieve your receipts and personal documents.
-          </p>
+          <span className="brand-mark">Document Vault</span>
+          <h1>{mode === "login" ? "Sign in" : "Create account"}</h1>
+          <p className="subtitle">AWS DevOps showcase app</p>
 
           <div className="auth-toggle">
             <button
               type="button"
-              className={`toggle-btn ${authMode === "login" ? "active" : ""}`}
-              onClick={() => {
-                setAuthMode("login");
-                setAuthError("");
-                setAuthMessage("");
-              }}
+              className={`toggle-btn ${mode === "login" ? "active" : ""}`}
+              onClick={() => { setMode("login"); setError(""); setMessage(""); }}
             >
               Sign In
             </button>
             <button
               type="button"
-              className={`toggle-btn ${authMode === "register" ? "active" : ""}`}
-              onClick={() => {
-                setAuthMode("register");
-                setAuthError("");
-                setAuthMessage("");
-              }}
+              className={`toggle-btn ${mode === "register" ? "active" : ""}`}
+              onClick={() => { setMode("register"); setError(""); setMessage(""); }}
             >
-              Create Account
+              Register
             </button>
           </div>
 
-          {authError && <div className="alert alert-error">{authError}</div>}
-          {authMessage && <div className="alert alert-success">{authMessage}</div>}
+          {error && <div className="alert alert-error">{error}</div>}
+          {message && <div className="alert alert-success">{message}</div>}
 
-          <form className="form-stack" onSubmit={handleAuthSubmit}>
-            {authMode === "register" && (
+          <form className="form-stack" onSubmit={handleAuth}>
+            {mode === "register" && (
               <div className="field">
-                <label htmlFor="username">Username</label>
-                <input
-                  id="username"
-                  type="text"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  placeholder="aravind"
-                  required
-                />
+                <label>Username</label>
+                <input name="username" type="text" placeholder="aravind" required />
               </div>
             )}
-
             <div className="field">
-              <label htmlFor="email">Email</label>
-              <input
-                id="email"
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@example.com"
-                required
-              />
+              <label>Email</label>
+              <input name="email" type="email" placeholder="you@example.com" required />
             </div>
-
             <div className="field">
-              <label htmlFor="password">Password</label>
-              <input
-                id="password"
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Minimum 6 characters"
-                minLength={authMode === "register" ? 6 : undefined}
-                required
-              />
+              <label>Password</label>
+              <input name="password" type="password" placeholder="Min 6 characters" required />
             </div>
-
-            <button className="btn btn-primary" type="submit" disabled={authLoading}>
-              {authLoading
-                ? "Please wait..."
-                : authMode === "login"
-                ? "Sign In"
-                : "Create Account"}
+            <button className="btn btn-primary" type="submit" disabled={loading}>
+              {loading ? "Please wait..." : mode === "login" ? "Sign In" : "Create Account"}
             </button>
           </form>
         </div>
@@ -290,18 +207,16 @@ export default function App() {
           <h1>Personal Document Vault</h1>
           <div className="topbar-right">
             <span className="user-pill">
-              Signed in as <strong>{user?.username || user?.email}</strong>
+              <strong>{user?.username || user?.email}</strong>
             </span>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={handleLogout}>
-              Logout
-            </button>
+            <button className="btn btn-secondary btn-sm" onClick={logout}>Logout</button>
           </div>
         </div>
       </header>
 
       <main className="container">
-        {dashboardError && <div className="alert alert-error">{dashboardError}</div>}
-        {dashboardMessage && <div className="alert alert-success">{dashboardMessage}</div>}
+        {error && <div className="alert alert-error">{error}</div>}
+        {message && <div className="alert alert-success">{message}</div>}
 
         <section className="card">
           <div className="card-header">
@@ -309,45 +224,21 @@ export default function App() {
           </div>
           <form className="upload-grid" onSubmit={handleUpload}>
             <div className="field">
-              <label htmlFor="title">Title</label>
-              <input
-                id="title"
-                type="text"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="Electricity Bill - Dec"
-                required
-              />
+              <label>Title</label>
+              <input name="title" type="text" placeholder="Electricity Bill" required />
             </div>
-
             <div className="field">
-              <label htmlFor="category">Category</label>
-              <select
-                id="category"
-                value={category}
-                onChange={(e) => setCategory(e.target.value)}
-              >
-                {CATEGORIES.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat}
-                  </option>
-                ))}
+              <label>Category</label>
+              <select name="category" defaultValue={CATEGORIES[0]}>
+                {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
               </select>
             </div>
-
             <div className="field">
-              <label htmlFor="file">File</label>
-              <input
-                key={fileInputKey}
-                id="file"
-                type="file"
-                onChange={(e) => setFile(e.target.files?.[0] || null)}
-                required
-              />
+              <label>File</label>
+              <input type="file" onChange={(e) => setFile(e.target.files?.[0] || null)} required />
             </div>
-
-            <button className="btn btn-primary" type="submit" disabled={uploading}>
-              {uploading ? "Uploading..." : "Upload"}
+            <button className="btn btn-primary" type="submit" disabled={loading}>
+              {loading ? "Uploading..." : "Upload"}
             </button>
           </form>
         </section>
@@ -355,22 +246,11 @@ export default function App() {
         <section className="card">
           <div className="card-header">
             <h2>My Documents</h2>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={loadItems}
-              disabled={itemsLoading}
-            >
-              {itemsLoading ? "Refreshing..." : "Refresh"}
-            </button>
+            <button className="btn btn-secondary btn-sm" onClick={loadItems}>Refresh</button>
           </div>
 
-          {itemsLoading && items.length === 0 ? (
-            <div className="empty-state">Loading documents...</div>
-          ) : items.length === 0 ? (
-            <div className="empty-state">
-              No documents uploaded yet. Upload your first receipt above.
-            </div>
+          {items.length === 0 ? (
+            <div className="empty-state">No documents yet.</div>
           ) : (
             <div className="table-wrap">
               <table>
@@ -379,7 +259,7 @@ export default function App() {
                     <th>Title</th>
                     <th>Category</th>
                     <th>Filename</th>
-                    <th>Uploaded Date</th>
+                    <th>Uploaded</th>
                     <th>Action</th>
                   </tr>
                 </thead>
@@ -387,16 +267,13 @@ export default function App() {
                   {items.map((item) => (
                     <tr key={item.id}>
                       <td>{item.title}</td>
-                      <td>
-                        <span className="badge">{item.category}</span>
-                      </td>
+                      <td><span className="badge">{item.category}</span></td>
                       <td>{item.filename}</td>
-                      <td>{formatDate(item.created_at)}</td>
+                      <td>{new Date(item.created_at).toLocaleString()}</td>
                       <td>
                         <button
-                          type="button"
                           className="btn btn-secondary btn-sm"
-                          onClick={() => handleViewDownload(item.id)}
+                          onClick={() => handleDownload(item.id)}
                         >
                           View / Download
                         </button>
@@ -412,41 +289,25 @@ export default function App() {
         {/* --- START TEMP DEBUG QUERY --- */}
         <section className="card">
           <div className="card-header">
-            <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-              <h2>Admin DB Query (Temp)</h2>
-              <span className="debug-badge">Temporary</span>
-            </div>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => setDebugOpen((prev) => !prev)}
-            >
+            <h2>Admin DB Query <span className="debug-badge">Temp</span></h2>
+            <button className="btn btn-secondary btn-sm" onClick={() => setDebugOpen(!debugOpen)}>
               {debugOpen ? "Hide" : "Open"}
             </button>
           </div>
-
           {debugOpen && (
             <>
-              {debugError && <div className="alert alert-error">{debugError}</div>}
               <form className="form-stack" onSubmit={handleDebugQuery}>
-                <div className="field">
-                  <label htmlFor="debug-sql">SQL Query</label>
-                  <textarea
-                    id="debug-sql"
-                    rows={3}
-                    value={debugSql}
-                    onChange={(e) => setDebugSql(e.target.value)}
-                    placeholder="SELECT * FROM users;"
-                    required
-                  />
-                </div>
+                <textarea
+                  rows={3}
+                  value={debugSql}
+                  onChange={(e) => setDebugSql(e.target.value)}
+                  required
+                />
                 <div>
-                  <button className="btn btn-primary btn-sm" type="submit" disabled={debugLoading}>
-                    {debugLoading ? "Running..." : "Execute Query"}
-                  </button>
+                  <button className="btn btn-primary btn-sm" type="submit">Execute Query</button>
                 </div>
               </form>
-              {debugResult !== null && (
+              {debugResult && (
                 <pre className="json-output">{JSON.stringify(debugResult, null, 2)}</pre>
               )}
             </>

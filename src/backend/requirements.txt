@@ -1,7 +1,6 @@
-fastapi[standard]
+fastapi
+uvicorn
 boto3
 pymysql
-cryptography
 bcrypt
 PyJWT
-pydantic
