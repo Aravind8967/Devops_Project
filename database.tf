@@ -54,7 +54,7 @@ data "aws_kms_key" "ssm" {
 resource "aws_ssm_parameter" "db_host" {
     name = "/app/db/host"
     type = "String"
-    value = aws_db_instance.app_mysql_db.endpoint
+    value = aws_db_instance.app_mysql_db.address
 }
 
 resource "aws_ssm_parameter" "db_name" {
@@ -104,4 +104,8 @@ resource "aws_iam_policy" "ssm_read" {
 resource "aws_iam_role_policy_attachment" "ssm_read_policy_attach" {
     role = aws_iam_role.instance_role.name
     policy_arn = aws_iam_policy.ssm_read.arn
+}
+
+output "db_address" {
+    value = aws_db_instance.app_mysql_db.address
 }

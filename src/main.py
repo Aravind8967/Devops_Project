@@ -1,9 +1,10 @@
 from fastapi import FastAPI
 import datetime
 import boto3
+from database import Database
 
 app = FastAPI()
-
+db = Database()
 ssm = boto3.client("ssm", region_name="ap-south-1")
 
 
@@ -38,14 +39,10 @@ def test3():
 
 @app.get("/getParameters")
 def get_parameters():
-    names = ["/app/db/host", "/app/db/name", "/app/db/username", "/app/db/password"]
-    response = ssm.get_parameters(Names=names, WithDecryption=True)
-    values = {p["Name"]: p["Value"] for p in response["Parameters"]}
 
-    return {
-        "host": values.get("/app/db/host"),
-        "name": values.get("/app/db/name"),
-        "username": values.get("/app/db/username"),
-        "password_loaded": "/app/db/password" in values,
-        "missing": response["InvalidParameters"],
-    }
+    return {"status" : db.getParameters()}
+
+@app.get("/getConnection")
+def get_connection():
+    
+    return {"status" : db.getDBConnection()}
