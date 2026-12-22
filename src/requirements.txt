@@ -1,1 +1,3 @@
 fastapi[standard]
+boto3
+pymysql
