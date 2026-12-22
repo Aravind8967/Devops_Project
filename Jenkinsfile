@@ -32,7 +32,7 @@ pipeline {
 
         stage('Build image') {
             steps {
-                dir('src') {   // remove this wrapper if Dockerfile is in the repo root
+                dir('src/backend') {   // remove this wrapper if Dockerfile is in the repo root
                     sh 'docker build -t "$IMAGE_URI:$IMAGE_TAG" .'
                 }
             }

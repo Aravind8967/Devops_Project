@@ -3,7 +3,7 @@ from pydantic import BaseModel
 import datetime
 from botocore.exceptions import BotoCoreError, ClientError
 import pymysql
-from database import Database
+from Terraform.Projects.devops_project.src.backend.database import Database
 
 app = FastAPI()
 db = Database()
@@ -27,22 +27,6 @@ def health_check():
 @app.get("/test")
 def test_function():
     return {"status" : "test function called"}
-
-@app.get("/new")
-def new_function():
-    return {"status" : "new force deployment by jenkins"}
-
-@app.get("/Aravind")
-def aravind_function():
-    return {"status" : "this is Aravind function be carefull..!"}
-
-@app.get("/test2")
-def test2():
-    return {"status" : "this is second deployment"}
-
-@app.get("/test3")
-def test3():
-    return {"status" : "this is test3 api"}
 
 
 @app.get("/getParameters")
@@ -74,8 +58,24 @@ def get_connection():
 def getUser(user_id: int):
     try:
         data = db.getUser(user_id)
+        if data == []:
+            return {"status": 404, "data": "User ID not found"}
+
         return {"status": "ok", "data": data}
     
+    except (ValueError, ClientError, BotoCoreError, pymysql.MySQLError) as e:
+        raise HTTPException(status_code=500, detail=f"Query execution failed: {e}")
+
+@app.get("/getAllUsers")
+def getAllUsers():
+    try:
+        data = db.getAllUsers()
+
+        if data == []:
+            return {"status" : 404, "data" : "users table empty"}
+
+        return {"status" : "ok", "data" : data}
+
     except (ValueError, ClientError, BotoCoreError, pymysql.MySQLError) as e:
         raise HTTPException(status_code=500, detail=f"Query execution failed: {e}")
 
