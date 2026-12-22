@@ -1,36 +1,41 @@
 # ----------------- API section --------------------------
 
 resource "aws_apigatewayv2_api" "main_gateway" {
-    name = "main_gateway"
-    protocol_type = "HTTP"
+  name          = "main_gateway"
+  protocol_type = "HTTP"
+
+  cors_configuration {
+    allow_origins = ["*"] # allows your S3 frontend domain to call the API
+    allow_methods = ["GET", "POST", "PUT", "DELETE", "OPTIONS"]
+    allow_headers = ["Content-Type", "Authorization"]
+  }
 }
 
 resource "aws_apigatewayv2_vpc_link" "vpc_link" {
-    name = "vpc_link"
-    security_group_ids = [ aws_security_group.vpc_link_sg.id ]
-    subnet_ids = [aws_subnet.private_subnet_1.id, aws_subnet.private_subnet_2.id]
-}   
+  name               = "vpc_link"
+  security_group_ids = [aws_security_group.vpc_link_sg.id]
+  subnet_ids         = [aws_subnet.private_subnet_1.id, aws_subnet.private_subnet_2.id]
+}
 
-# API - Gateway --> application LB
 resource "aws_apigatewayv2_integration" "gateway_integration" {
-    api_id = aws_apigatewayv2_api.main_gateway.id
-    integration_type = "HTTP_PROXY"
-    connection_type = "VPC_LINK"
-    connection_id = aws_apigatewayv2_vpc_link.vpc_link.id
-    integration_method = "ANY"
-    integration_uri = aws_lb_listener.app_lb_listener.arn
+  api_id             = aws_apigatewayv2_api.main_gateway.id
+  integration_type   = "HTTP_PROXY"
+  connection_type    = "VPC_LINK"
+  connection_id      = aws_apigatewayv2_vpc_link.vpc_link.id
+  integration_method = "ANY"
+  integration_uri    = aws_lb_listener.app_lb_listener.arn
 }
 
 resource "aws_apigatewayv2_route" "gateway_main_route" {
-    api_id = aws_apigatewayv2_api.main_gateway.id
-    route_key = "$default"
-    target = "integrations/${aws_apigatewayv2_integration.gateway_integration.id}"
+  api_id    = aws_apigatewayv2_api.main_gateway.id
+  route_key = "$default"
+  target    = "integrations/${aws_apigatewayv2_integration.gateway_integration.id}"
 }
 
 resource "aws_apigatewayv2_stage" "gateway_main_stage" {
-    name = "$default"
-    api_id = aws_apigatewayv2_api.main_gateway.id
-    auto_deploy = true
+  name        = "$default"
+  api_id      = aws_apigatewayv2_api.main_gateway.id
+  auto_deploy = true
 }
 
 # ---------------------- Load balancer section -------------------------
@@ -149,6 +154,12 @@ resource "aws_launch_template" "ecs_template" {
 
 }
 
+variable "jwt_secret" {
+    description = "Secret key used by FastAPI to sign JWT tokens"
+    sensitive   = true
+    type        = string
+}
+
 resource "aws_ecs_task_definition" "app_service" {
     family = "app-services"
     requires_compatibilities = ["EC2"]
@@ -166,6 +177,25 @@ resource "aws_ecs_task_definition" "app_service" {
                     containerPort = 80
                     hostPort = 80
                     protocol = "tcp"
+                }
+            ]
+
+            environment = [
+                {
+                    name  = "AWS_REGION"
+                    value = var.region
+                },
+                {
+                    name  = "S3_UPLOADS_BUCKET"
+                    value = aws_s3_bucket.upload_bucket.bucket
+                },
+                {
+                    name  = "JWT_SECRET"
+                    value = var.jwt_secret
+                },
+                {
+                    name  = "CORS_ORIGINS"
+                    value = "*"
                 }
             ]
         }

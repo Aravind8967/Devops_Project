@@ -1,3 +1,7 @@
 fastapi[standard]
 boto3
 pymysql
+cryptography
+bcrypt
+PyJWT
+pydantic

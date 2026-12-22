@@ -220,8 +220,8 @@ resource "aws_vpc_security_group_ingress_rule" "from_ecs_to_ssm" {
 # ------------------ database security group ---------------------------------
 
 
-# rds <-- inbond <-- rds_proxy
-resource "aws_vpc_security_group_ingress_rule" "from_rds_proxy_to_rds" {
+# rds <-- inbound <-- ecs
+resource "aws_vpc_security_group_ingress_rule" "from_ecs_to_rds" {
     from_port = 3306
     to_port = 3306
     ip_protocol = "tcp"
